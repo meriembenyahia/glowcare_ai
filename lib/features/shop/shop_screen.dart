@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/localization/app_strings.dart';
+import '../../core/notifications/notification_provider.dart';
+import '../../core/notifications/notifications_screen.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../../core/theme/widgets/app_logo.dart';
 import '../../core/theme/widgets/product_image.dart';
+import '../ai_advisor/ai_chat_screen.dart';
 import 'product.dart';
 import 'product_details_screen.dart';
 import 'product_provider.dart';
+import 'search_alert_provider.dart';
 import 'wishlist_provider.dart';
 
 class ShopScreen extends ConsumerStatefulWidget {
@@ -62,6 +66,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   @override
   Widget build(BuildContext context) {
     final productsAsync = ref.watch(productsProvider);
+    final alerts = ref.watch(searchAlertProvider);
+    final unreadCount =
+        ref.watch(notificationProvider).where((n) => !n.isRead).length;
     final colors = AppThemeColors.of(context);
     final s = AppStrings.of(context);
 
@@ -77,12 +84,27 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                 children: [
                   const AppLogo(size: 30),
                   const SizedBox(width: 8),
-                  Text(
-                    s.t('Shop'),
-                    style: GoogleFonts.playfairDisplay(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      color: colors.text,
+                  Expanded(
+                    child: Text(
+                      s.t('Shop'),
+                      style: GoogleFonts.playfairDisplay(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        color: colors.text,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: s.t('Notifications'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const NotificationsScreen(),
+                      ),
+                    ),
+                    icon: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      label: Text('$unreadCount'),
+                      child: const Icon(Icons.notifications_none_outlined),
                     ),
                   ),
                 ],
@@ -215,12 +237,59 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                     }
 
                     if (products.isEmpty) {
+                      final isSearch = _query.trim().isNotEmpty &&
+                          _selected != 'Favorites ❤️';
+                      final saved = alerts.any(
+                        (alert) =>
+                            alert.normalized == _query.trim().toLowerCase(),
+                      );
                       return Center(
-                        child: Text(
-                          _selected == 'Favorites ❤️'
-                              ? s.t('No favorite products yet ❤️')
-                              : s.t('No products found'),
-                          style: GoogleFonts.poppins(color: colors.mutedText),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _selected == 'Favorites ❤️'
+                                  ? s.t('No favorite products yet ❤️')
+                                  : s.t('No products found'),
+                              style: GoogleFonts.poppins(
+                                color: colors.mutedText,
+                              ),
+                            ),
+                            if (isSearch) ...[
+                              const SizedBox(height: 16),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  side: BorderSide(color: colors.primary),
+                                ),
+                                onPressed: () async {
+                                  await ref
+                                      .read(searchAlertProvider.notifier)
+                                      .toggle(_query);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        s.t(saved
+                                            ? 'Alert removed'
+                                            : 'We will notify you when it becomes available.'),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  saved
+                                      ? Icons.notifications_off_outlined
+                                      : Icons.notifications_active_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  s.t(saved
+                                      ? 'Cancel notification'
+                                      : 'Notify me when available'),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       );
                     }
@@ -251,6 +320,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             ],
           ),
         ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AiChatScreen()),
+        ),
+        backgroundColor: colors.primary,
+        icon: const Icon(Icons.chat_bubble_outline),
+        label: Text(s.t('AI Chatbot')),
       ),
     );
   }

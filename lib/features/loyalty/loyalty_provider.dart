@@ -79,6 +79,19 @@ extension LoyaltyTierX on LoyaltyTier {
       case LoyaltyTier.platinum: return 2000;
     }
   }
+
+  /// Discount actually applied at checkout (matches the advertised benefits).
+  double get discountRate {
+    switch (this) {
+      case LoyaltyTier.bronze:   return 0;
+      case LoyaltyTier.silver:   return 0.05;
+      case LoyaltyTier.gold:     return 0.10;
+      case LoyaltyTier.platinum: return 0.15;
+    }
+  }
+
+  bool get hasFreeDelivery =>
+      this == LoyaltyTier.gold || this == LoyaltyTier.platinum;
 }
 
 // ─────────────────────────────────────────────
@@ -127,7 +140,7 @@ class LoyaltyState {
     return LoyaltyTier.bronze;
   }
 
-  /// Points earned from current order total (10 pts per 1000 DA)
+  /// Points earned from current order total (100 pts per 10,000 DA).
   static int pointsForOrder(double orderTotal) =>
       (orderTotal / 100).floor(); // 1 point per 100 DA
 
@@ -145,30 +158,33 @@ class LoyaltyNotifier extends Notifier<LoyaltyState> {
   static const _keyPoints  = 'loyalty_points';
   static const _keyHistory = 'loyalty_history';
 
-  @override
-  LoyaltyState build() {
-    _load();
-    return const LoyaltyState(totalPoints: 0, history: []);
-  }
+  /// Loaded before `runApp` so early purchases are not overwritten.
+  static LoyaltyState initialState = const LoyaltyState(totalPoints: 0, history: []);
 
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final pts = prefs.getInt(_keyPoints) ?? 0;
-    final raw = prefs.getString(_keyHistory);
-    List<PointEntry> history = [];
-    if (raw != null) {
-      try {
+  static Future<void> loadInitialState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pts = prefs.getInt(_keyPoints) ?? 0;
+      final raw = prefs.getString(_keyHistory);
+      List<PointEntry> history = [];
+      if (raw != null) {
         final decoded = jsonDecode(raw);
         if (decoded is List) {
           history = [
             for (final item in decoded)
-              if (item is Map) PointEntry.fromJson(Map<String, dynamic>.from(item)),
+              if (item is Map)
+                PointEntry.fromJson(Map<String, dynamic>.from(item)),
           ];
         }
-      } catch (_) {}
+      }
+      initialState = LoyaltyState(totalPoints: pts, history: history);
+    } catch (_) {
+      initialState = const LoyaltyState(totalPoints: 0, history: []);
     }
-    state = LoyaltyState(totalPoints: pts, history: history);
   }
+
+  @override
+  LoyaltyState build() => initialState;
 
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();

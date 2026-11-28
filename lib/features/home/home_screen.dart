@@ -400,6 +400,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _banner(AppThemeColors colors, AppStrings strings) {
+    final catalog = ref.watch(productsProvider).value ?? const [];
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -474,8 +475,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ],
               ),
-              child: const ProductImage(
-                path: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=400&auto=format&fit=crop',
+              child: ProductImage(
+                path: catalog.isEmpty ? '' : catalog.first.image,
                 size: 95,
                 fit: BoxFit.cover,
               ),

@@ -5,11 +5,12 @@ import '../../core/role/role_access.dart';
 import '../../core/role/role_provider.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../auth/auth_provider.dart';
+import '../dashboard/admin_dashboard_screen.dart';
 import '../developer/developer_console_screen.dart';
 import '../ingredients/ingredient_checker_screen.dart';
 import '../orders/order_history_screen.dart';
+import '../orders/orders_provider.dart';
 import '../routine/routine_screen.dart';
-import '../seller/seller_dashboard_screen.dart';
 import '../shop/shop_screen.dart';
 import 'home_screen.dart';
 
@@ -22,6 +23,8 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   int _index = 0;
+  AuthStatus? _previousAuthStatus;
+  String? _autoRoutedEmail;
 
   final List<Widget> _pages = const [
     HomeScreen(),
@@ -35,11 +38,41 @@ class _MainShellState extends ConsumerState<MainShell> {
   Widget build(BuildContext context) {
     final activeRole = ref.watch(roleProvider);
     final authStatus = ref.watch(authProvider);
-    final isAdmin = isAdminEmail(ref.read(authProvider.notifier).userEmail);
+    final email = ref.read(authProvider.notifier).userEmail;
+    final isAdmin = isVerifiedAdmin(email);
+    final loggedIn = authStatus == AuthStatus.loggedIn;
 
     // Hard guard: never expose seller/dev portals to guests or non-admins,
     // even if a stale role was restored from local storage.
-    final canUseSeller = authStatus == AuthStatus.loggedIn;
+    if (_previousAuthStatus != null && _previousAuthStatus != authStatus) {
+      // Never leave one account's orders or role visible to the next user.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(ordersProvider.notifier).reset();
+        ref.read(roleProvider.notifier).setRole(AppRole.customer);
+      });
+    }
+    _previousAuthStatus = authStatus;
+
+    // A signed-in owner account (seller or admin e-mail) lands directly in the
+    // merchant console, once per account, so an explicit later role change is
+    // not overridden on every rebuild.
+    if (loggedIn && isSellerEmail(email)) {
+      if (_autoRoutedEmail != email) {
+        _autoRoutedEmail = email;
+        if (activeRole == AppRole.customer) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            ref.read(roleProvider.notifier).setRole(AppRole.seller);
+          });
+        }
+      }
+    } else {
+      _autoRoutedEmail = null;
+    }
+
+    // The merchant console only opens for the store owner e-mails above;
+    // guests stay in the read-only customer shell and developer is admin-only.
+    final canUseSeller = loggedIn && isSellerEmail(email);
     final canUseDeveloper = isAdmin;
     final effectiveRole = (activeRole == AppRole.seller && !canUseSeller) ||
             (activeRole == AppRole.developer && !canUseDeveloper)
@@ -53,7 +86,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
     // Switch view according to active commercial role
     if (effectiveRole == AppRole.seller) {
-      return const SellerDashboardScreen();
+      return const AdminDashboardScreen();
     }
     if (effectiveRole == AppRole.developer) {
       return const DeveloperConsoleScreen();

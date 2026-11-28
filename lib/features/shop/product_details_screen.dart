@@ -6,6 +6,7 @@ import '../../core/theme/widgets/app_bar_title.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../../core/theme/widgets/product_image.dart';
 import '../cart/cart_provider.dart';
+import '../seller/reviews_provider.dart';
 import 'product.dart';
 import 'wishlist_provider.dart';
 
@@ -18,12 +19,14 @@ class ProductDetailsScreen extends ConsumerStatefulWidget {
 }
 
 class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
-  int _selectedImageIndex = 0;
-
   @override
   Widget build(BuildContext context) {
     final product = widget.product;
     final isFavorite = ref.watch(wishlistProvider).contains(product.id);
+    final reviews = ref
+        .watch(reviewsProvider)
+        .where((r) => r.productId == product.id && r.isVisible)
+        .toList();
     final colors = AppThemeColors.of(context);
     final s = AppStrings.of(context);
     final ingredientsText = product.ingredients.isNotEmpty
@@ -91,30 +94,6 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                             fit: BoxFit.contain,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // نقاط مؤشر الصور
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(4, (index) {
-                          final isActive = index == _selectedImageIndex;
-                          return GestureDetector(
-                            onTap: () => setState(() => _selectedImageIndex = index),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 250),
-                              margin: const EdgeInsets.symmetric(horizontal: 3),
-                              height: 7,
-                              width: isActive ? 18 : 7,
-                              decoration: BoxDecoration(
-                                color: isActive
-                                    ? colors.primary
-                                    : colors.mutedText.withValues(alpha: 0.3),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                          );
-                        }),
                       ),
                       const SizedBox(height: 16),
 
@@ -270,28 +249,53 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                               ),
                             ),
 
-                            // Reviews Tab
+                            // Reviews Tab — driven by the seller's review manager.
                             SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '⭐⭐⭐⭐⭐ (4.8/5)',
-                                    style: GoogleFonts.poppins(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: colors.text),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    s.t('"Excellent product for my daily skincare routine! Highly recommended for sensitive skin."'),
-                                    style: GoogleFonts.poppins(
+                              child: reviews.isEmpty
+                                  ? Text(
+                                      s.t('No reviews yet'),
+                                      style: GoogleFonts.poppins(
                                         fontSize: 12,
-                                        fontStyle: FontStyle.italic,
-                                        color: colors.mutedText),
-                                  ),
-                                ],
-                              ),
+                                        color: colors.mutedText,
+                                      ),
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        for (final review in reviews) ...[
+                                          Text(
+                                            '${'★' * review.rating.round()}  ${review.rating.toStringAsFixed(1)}',
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.amber.shade800,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            review.text,
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 12,
+                                              fontStyle: FontStyle.italic,
+                                              color: colors.mutedText,
+                                            ),
+                                          ),
+                                          if (review.sellerReply != null)
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 6),
+                                              child: Text(
+                                                '${s.t('Seller reply')}: ${review.sellerReply}',
+                                                style: GoogleFonts.poppins(
+                                                  fontSize: 11,
+                                                  color: colors.primary,
+                                                ),
+                                              ),
+                                            ),
+                                          const SizedBox(height: 12),
+                                        ],
+                                      ],
+                                    ),
                             ),
                           ],
                         ),

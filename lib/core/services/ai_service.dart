@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -142,6 +143,8 @@ class AiService {
   static final AiService instance = AiService._internal();
   AiService._internal();
 
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+
   static const String _keyProvider = 'ai_provider';
   static const String _legacyKey = 'openai_api_key';
   static const String _legacyModel = 'openai_model';
@@ -154,6 +157,37 @@ class AiService {
   String _modelFor(AiProvider p) => 'ai_model_${p.name}';
   String _baseUrlFor(AiProvider p) => 'ai_base_url_${p.name}';
 
+  /// API keys go to the OS keystore/keychain. SharedPreferences is only a
+  /// fallback for platforms where secure storage is unavailable.
+  Future<String> _readKey(AiProvider provider, SharedPreferences prefs) async {
+    try {
+      final stored = await _secureStorage.read(key: _keyFor(provider));
+      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
+    } catch (_) {}
+    return prefs.getString(_keyFor(provider)) ?? '';
+  }
+
+  Future<void> _writeKey(
+    AiProvider provider,
+    String key,
+    SharedPreferences prefs,
+  ) async {
+    try {
+      if (key.trim().isEmpty) {
+        await _secureStorage.delete(key: _keyFor(provider));
+      } else {
+        await _secureStorage.write(key: _keyFor(provider), value: key.trim());
+      }
+      await prefs.remove(_keyFor(provider));
+    } catch (_) {
+      if (key.trim().isEmpty) {
+        await prefs.remove(_keyFor(provider));
+      } else {
+        await prefs.setString(_keyFor(provider), key.trim());
+      }
+    }
+  }
+
   Future<void> init() async {
     if (_loaded) return;
     final prefs = await SharedPreferences.getInstance();
@@ -164,13 +198,19 @@ class AiService {
       orElse: () => AiProvider.openai,
     );
 
-    var key = prefs.getString(_keyFor(provider)) ?? '';
+    var key = await _readKey(provider, prefs);
     var model = prefs.getString(_modelFor(provider)) ?? '';
 
-    // Migrate keys saved by the previous version of the app.
-    if (key.isEmpty && prefs.getString(_legacyKey) != null) {
+    // Migrate keys saved by the previous version of the app. Only OpenAI may
+    // inherit the legacy key; sending it to another provider would leak it.
+    if (provider == AiProvider.openai &&
+        key.isEmpty &&
+        prefs.getString(_legacyKey) != null) {
       key = prefs.getString(_legacyKey)!.trim();
       model = model.isEmpty ? (prefs.getString(_legacyModel) ?? '') : model;
+      await _writeKey(provider, key, prefs);
+      await prefs.remove(_legacyKey);
+      await prefs.remove(_legacyModel);
     }
 
     _config = AiConfig(
@@ -184,13 +224,16 @@ class AiService {
 
   Future<AiConfig> loadProviderConfig(AiProvider provider) async {
     final prefs = await SharedPreferences.getInstance();
-    var key = prefs.getString(_keyFor(provider)) ?? '';
+    var key = await _readKey(provider, prefs);
     var model = prefs.getString(_modelFor(provider)) ?? '';
     if (provider == AiProvider.openai &&
         key.isEmpty &&
         prefs.getString(_legacyKey) != null) {
       key = prefs.getString(_legacyKey)!.trim();
       model = model.isEmpty ? (prefs.getString(_legacyModel) ?? '') : model;
+      await _writeKey(provider, key, prefs);
+      await prefs.remove(_legacyKey);
+      await prefs.remove(_legacyModel);
     }
     return AiConfig(
       provider: provider,
@@ -215,17 +258,12 @@ class AiService {
     await prefs.setString(_baseUrlFor(config.provider), config.baseUrl.trim());
     await prefs.setString(_modelFor(config.provider), config.model.trim());
 
-    final key = config.apiKey.trim();
-    if (key.isEmpty) {
-      await prefs.remove(_keyFor(config.provider));
-    } else {
-      await prefs.setString(_keyFor(config.provider), key);
-    }
+    await _writeKey(config.provider, config.apiKey.trim(), prefs);
   }
 
   Future<void> clearKey() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyFor(_config.provider));
+    await _writeKey(_config.provider, '', prefs);
     await prefs.remove(_legacyKey);
     _config = _config.copyWith(apiKey: '');
   }
@@ -361,6 +399,195 @@ class AiService {
       return '⚠️ **${tr.t('Connection Error: {error}')}**\n\n---\n$fallback'
           .replaceAll('{error}', e.toString());
     }
+  }
+
+  /// Merchant-facing assistant. It answers about the store itself (sales,
+  /// orders, catalogue, reviews, pricing and marketing) using the live figures
+  /// in [storeStats]; it must never act as the customer skincare advisor.
+  Future<String> askMerchantAi({
+    required String userMessage,
+    List<Map<String, String>> conversationHistory = const [],
+    required Map<String, dynamic> storeStats,
+    String? localeCode,
+  }) async {
+    final config = await getConfig();
+    final lang = _resolveLang(userMessage, localeCode);
+    final tr = AppTranslations(lang);
+
+    if (!config.isConfigured) {
+      return _merchantLocalAnswer(userMessage, storeStats, lang: lang);
+    }
+
+    if (kIsWeb &&
+        config.provider == AiProvider.openai &&
+        config.baseUrl.trim().isEmpty) {
+      final fallback = _merchantLocalAnswer(userMessage, storeStats, lang: lang);
+      return '⚠️ **${tr.t('OpenAI blocks direct browser requests. Use Google Gemini, OpenRouter, or a proxy URL in settings.')}**\n\n---\n$fallback';
+    }
+
+    try {
+      final result = await _complete(
+        config,
+        systemPrompt: _merchantSystemPrompt(storeStats, lang),
+        userMessage: userMessage,
+        history: conversationHistory,
+        maxTokens: 900,
+      );
+      if (result.trim().isNotEmpty) return result.trim();
+      throw const AiException('The provider returned an empty response.');
+    } on AiException catch (e) {
+      final fallback = _merchantLocalAnswer(userMessage, storeStats, lang: lang);
+      final warning = tr.pick(
+        en: '**Could not reach the AI provider.** ${e.message}',
+        ar: '**تعذر الوصول إلى مزود الذكاء الاصطناعي.** ${e.message}',
+        fr: '**Impossible de joindre le fournisseur IA.** ${e.message}',
+      );
+      return '⚠️ $warning\n\n---\n$fallback';
+    } catch (e) {
+      final fallback = _merchantLocalAnswer(userMessage, storeStats, lang: lang);
+      return '⚠️ **${tr.t('Connection Error: {error}')}**\n\n---\n$fallback'
+          .replaceAll('{error}', e.toString());
+    }
+  }
+
+  String _merchantSystemPrompt(Map<String, dynamic> stats, String lang) {
+    final replyRule = switch (lang) {
+      'ar' => 'Always answer in Arabic. If the owner writes in Algerian Darija, answer in warm, natural Algerian Arabic/Darija.',
+      'fr' => 'Always answer in French.',
+      _ => 'Always answer in English.',
+    };
+    return '''
+You are the GlowCare Merchant Assistant, an operations and growth advisor for the owner of the GlowCare cosmetics store in Algeria.
+$replyRule
+
+Scope: you only discuss the merchant's business — sales, revenue, orders, catalogue and pricing, reviews, customers, marketing and store operations.
+You must NOT give skincare or dermatology advice. If asked about products from a customer's point of view, politely redirect to store data (prices, best sellers, stock page, reviews).
+
+Live store figures (use them in every numeric answer):
+${_merchantStatsDigest(stats)}
+
+Be concise, practical and action-oriented. Currency is Algerian Dinar (DA / DZD). Use short bullet points and suggest one concrete next action.
+''';
+  }
+
+  String _merchantStatsDigest(Map<String, dynamic> stats) {
+    String num0(Object? v) => (v is num ? v : 0).toStringAsFixed(0);
+    final statusCounts = (stats['statusCounts'] as Map?) ?? const {};
+    final paymentCounts = (stats['paymentCounts'] as Map?) ?? const {};
+    final top = (stats['topProducts'] as List?) ?? const [];
+    final topLines = top
+        .map((t) => t is Map
+            ? '- ${t['name']}: ${t['units']} units, ${num0(t['revenue'])} DA'
+            : '')
+        .where((l) => l.isNotEmpty)
+        .join('\n');
+    return '- Total revenue: ${num0(stats['totalRevenue'])} DA\n'
+        '- Revenue this month: ${num0(stats['monthRevenue'])} DA\n'
+        '- Orders: ${stats['ordersTotal'] ?? 0} (${statusCounts.entries.map((e) => '${e.key}: ${e.value}').join(', ')})\n'
+        '- Payment methods: ${paymentCounts.entries.map((e) => '${e.key}: ${e.value}').join(', ')}\n'
+        '- Catalogue: ${stats['productsTotal'] ?? 0} products, average price ${num0(stats['avgPrice'])} DA\n'
+        '- Customers: ${stats['customers'] ?? 0}\n'
+        '- Reviews: ${stats['reviewsTotal'] ?? 0}, average rating ${stats['avgRating'] ?? 0}\n'
+        '${topLines.isEmpty ? '' : '- Best sellers:\n$topLines'}';
+  }
+
+  String _merchantLocalAnswer(
+    String query,
+    Map<String, dynamic> stats, {
+    required String lang,
+  }) {
+    final tr = AppTranslations(lang);
+    final lower = query.toLowerCase();
+    bool any(List<String> words) => words.any(lower.contains);
+
+    String num0(Object? v) => (v is num ? v : 0).toStringAsFixed(0);
+    final totalRevenue = num0(stats['totalRevenue']);
+    final monthRevenue = num0(stats['monthRevenue']);
+    final ordersTotal = stats['ordersTotal'] ?? 0;
+    final productsTotal = stats['productsTotal'] ?? 0;
+    final avgPrice = num0(stats['avgPrice']);
+    final customers = stats['customers'] ?? 0;
+    final reviewsTotal = stats['reviewsTotal'] ?? 0;
+    final avgRating = stats['avgRating'] ?? 0;
+    final statusCounts = (stats['statusCounts'] as Map?) ?? const {};
+    final paymentCounts = (stats['paymentCounts'] as Map?) ?? const {};
+    final top = ((stats['topProducts'] as List?) ?? const []);
+
+    String statusLine() => statusCounts.isEmpty
+        ? (lang == 'ar' ? 'لا توجد طلبات بعد' : lang == 'fr' ? 'Aucune commande' : 'No orders yet')
+        : statusCounts.entries.map((e) => '${e.key}: ${e.value}').join(' · ');
+    String paymentLine() => paymentCounts.isEmpty
+        ? '-'
+        : paymentCounts.entries.map((e) => '${e.key}: ${e.value}').join(' · ');
+    String topLine() => top.isEmpty
+        ? (lang == 'ar' ? 'لا توجد مبيعات بعد' : lang == 'fr' ? 'Aucune vente encore' : 'No sales yet')
+        : top
+            .take(3)
+            .map((t) => t is Map ? '• ${t['name']} — ${t['units']} × (${num0(t['revenue'])} DA)' : '')
+            .where((l) => l.isNotEmpty)
+            .join('\n');
+
+    if (any(['sale', 'sales', 'revenue', 'income', 'turnover', 'مبيع', 'مبيعات', 'إيرادات', 'ايرادات', 'دخل', 'أرباح', 'ربح', 'vente', 'chiffre', 'revenu', 'bénéfice'])) {
+      return tr.pick(
+        en: '📊 **Revenue snapshot**\n\n• Total revenue: **$totalRevenue DA**\n• This month: **$monthRevenue DA**\n• Orders: **$ordersTotal**\n\nPayment mix: ${paymentLine()}\n\n**Next action:** review pending orders today so revenue is not delayed.',
+        ar: '📊 **ملخص المبيعات**\n\n• إجمالي الإيرادات: **$totalRevenue دج**\n• إيرادات هذا الشهر: **$monthRevenue دج**\n• عدد الطلبات: **$ordersTotal**\n\nطرق الدفع: ${paymentLine()}\n\n**خطوة مقترحة:** راجعي الطلبات المعلّقة اليوم حتى لا تتأخر الإيرادات.',
+        fr: '📊 **Aperçu des ventes**\n\n• Chiffre d’affaires total : **$totalRevenue DA**\n• Ce mois-ci : **$monthRevenue DA**\n• Commandes : **$ordersTotal**\n\nMoyens de paiement : ${paymentLine()}\n\n**Action :** traitez les commandes en attente aujourd’hui.',
+      );
+    }
+
+    if (any(['order', 'orders', 'pending', 'delivery', 'طلب', 'طلبات', 'معلقة', 'توصيل', 'commande', 'livraison', 'en attente'])) {
+      return tr.pick(
+        en: '📦 **Orders overview**\n\n• Total: **$ordersTotal**\n• By status: ${statusLine()}\n\n**Next action:** open Transactions to move confirmed orders to Shipped.',
+        ar: '📦 **ملخص الطلبات**\n\n• الإجمالي: **$ordersTotal**\n• حسب الحالة: ${statusLine()}\n\n**خطوة مقترحة:** من صفحة المعاملات، حوّلي الطلبات المؤكدة إلى "تم الشحن".',
+        fr: '📦 **Aperçu des commandes**\n\n• Total : **$ordersTotal**\n• Par statut : ${statusLine()}\n\n**Action :** passez les commandes confirmées en « Expédiée ».',
+      );
+    }
+
+    if (any(['best', 'top', 'selling', 'bestseller', 'الأكثر', 'مبيعا', 'أفضل', 'meilleur', 'top vente', 'populaire'])) {
+      return tr.pick(
+        en: '🏆 **Best sellers**\n\n${topLine()}\n\n**Next action:** feature the top item in the home banner and keep it in stock.',
+        ar: '🏆 **الأكثر مبيعاً**\n\n${topLine()}\n\n**خطوة مقترحة:** أبرزي المنتج الأكثر مبيعاً في بانر الرئيسية وتأكدي من توفره.',
+        fr: '🏆 **Meilleures ventes**\n\n${topLine()}\n\n**Action :** mettez en avant le produit phare sur la page d’accueil.',
+      );
+    }
+
+    if (any(['product', 'catalog', 'catalogue', 'منتج', 'منتجات', 'كتالوج', 'produit', 'catalogue'])) {
+      return tr.pick(
+        en: '🛍️ **Catalogue health**\n\n• Products: **$productsTotal**\n• Average price: **$avgPrice DA**\n• Best sellers:\n${topLine()}\n\n**Next action:** add photos and full ingredient lists to the weakest listings from the Products page.',
+        ar: '🛍️ **حالة الكتالوج**\n\n• عدد المنتجات: **$productsTotal**\n• متوسط السعر: **$avgPrice دج**\n• الأكثر مبيعاً:\n${topLine()}\n\n**خطوة مقترحة:** أكمل بيانات المنتجات الأقل مبيعاً (صور، وصف، مكونات) من صفحة المنتجات.',
+        fr: '🛍️ **Santé du catalogue**\n\n• Produits : **$productsTotal**\n• Prix moyen : **$avgPrice DA**\n• Meilleures ventes :\n${topLine()}\n\n**Action :** complétez les fiches les plus faibles (photos, description, ingrédients).',
+      );
+    }
+
+    if (any(['review', 'reviews', 'rating', 'تقييم', 'تقييمات', 'نجوم', 'avis', 'note', 'étoiles'])) {
+      return tr.pick(
+        en: '⭐ **Reviews overview**\n\n• Reviews: **$reviewsTotal**\n• Average rating: **$avgRating / 5**\n\n**Next action:** reply to every new review from Enquiries; replies build trust and repeat orders.',
+        ar: '⭐ **ملخص التقييمات**\n\n• عدد التقييمات: **$reviewsTotal**\n• متوسط التقييم: **$avgRating / 5**\n\n**خطوة مقترحة:** ردي على كل تقييم جديد من صفحة الاستفسارات؛ الرد يبني الثقة ويعيد الزبون.',
+        fr: '⭐ **Aperçu des avis**\n\n• Avis : **$reviewsTotal**\n• Note moyenne : **$avgRating / 5**\n\n**Action :** répondez à chaque nouvel avis depuis « Demandes ».',
+      );
+    }
+
+    if (any(['customer', 'customers', 'clients', 'عملاء', 'زبون', 'زبائن', 'client', 'clients'])) {
+      return tr.pick(
+        en: '👥 **Customers**\n\n• Unique customers with orders: **$customers**\n• Orders: **$ordersTotal**\n\n**Next action:** send a follow-up to delivered orders asking for a review.',
+        ar: '👥 **الزبائن**\n\n• عدد الزبائن الذين طلبوا: **$customers**\n• الطلبات: **$ordersTotal**\n\n**خطوة مقترحة:** أرسلي متابعة للطلبات المسلّمة لطلب تقييم.',
+        fr: '👥 **Clients**\n\n• Clients uniques : **$customers**\n• Commandes : **$ordersTotal**\n\n**Action :** relancez les commandes livrées pour obtenir un avis.',
+      );
+    }
+
+    if (any(['price', 'pricing', 'promo', 'discount', 'marketing', 'ads', 'سعر', 'تسعير', 'تخفيض', 'عرض', 'تسويق', 'إعلان', 'اعلان', 'prix', 'promotion', 'marketing', 'publicité'])) {
+      return tr.pick(
+        en: '💡 **Pricing & marketing tip**\n\n• Your average price is **$avgPrice DA**.\n• Top sellers:\n${topLine()}\n\n**Suggestion:** bundle the best seller with a complementary product, and highlight free delivery above 3,000 DA in your posts.',
+        ar: '💡 **نصيحة تسعير وتسويق**\n\n• متوسط سعرك الحالي **$avgPrice دج**.\n• الأكثر مبيعاً:\n${topLine()}\n\n**اقتراح:** اجمعي المنتج الأكثر مبيعاً مع منتج مكمّل في عرض، وأبرزي التوصيل المجاني فوق 3000 دج في منشوراتك.',
+        fr: '💡 **Conseil prix & marketing**\n\n• Prix moyen : **$avgPrice DA**.\n• Meilleures ventes :\n${topLine()}\n\n**Suggestion :** créez un pack autour du best-seller et mettez en avant la livraison offerte dès 3 000 DA.',
+      );
+    }
+
+    return tr.pick(
+      en: '📊 **Store snapshot**\n\n• Revenue: **$totalRevenue DA** (this month $monthRevenue DA)\n• Orders: **$ordersTotal** — ${statusLine()}\n• Catalogue: **$productsTotal** products\n• Customers: **$customers** · Reviews: **$reviewsTotal**\n\nAsk me about sales, orders, best sellers, reviews, customers, pricing or marketing.',
+      ar: '📊 **ملخص متجرك**\n\n• الإيرادات: **$totalRevenue دج** (هذا الشهر $monthRevenue دج)\n• الطلبات: **$ordersTotal** — ${statusLine()}\n• الكتالوج: **$productsTotal** منتجاً\n• الزبائن: **$customers** · التقييمات: **$reviewsTotal**\n\nاسأليني عن المبيعات، الطلبات، الأكثر مبيعاً، التقييمات، الزبائن، التسعير أو التسويق.',
+      fr: '📊 **Aperçu de la boutique**\n\n• Chiffre d’affaires : **$totalRevenue DA** (ce mois $monthRevenue DA)\n• Commandes : **$ordersTotal** — ${statusLine()}\n• Catalogue : **$productsTotal** produits\n• Clients : **$customers** · Avis : **$reviewsTotal**\n\nPosez-moi vos questions sur les ventes, commandes, meilleures ventes, avis, clients, prix ou marketing.',
+    );
   }
 
   /// Backwards-compatible alias used by older screens.
@@ -510,12 +737,22 @@ Keep the formatting clean with short sections.
     required int maxTokens,
   }) async {
     final model = config.effectiveModel;
+    // Keep the key out of the URL (URLs end up in logs and crash reports).
     final url = Uri.parse(
-      '${config.effectiveBaseUrl}/models/$model:generateContent?key=${Uri.encodeQueryComponent(config.apiKey.trim())}',
+      '${config.effectiveBaseUrl}/models/$model:generateContent',
     );
 
+    final normalized = <Map<String, String>>[
+      for (final m in history.take(8))
+        if ((m['content'] ?? '').trim().isNotEmpty) m,
+    ];
+    // Gemini requires the conversation to start with a user turn.
+    while (normalized.isNotEmpty && normalized.first['role'] != 'user') {
+      normalized.removeAt(0);
+    }
+
     final contents = <Map<String, dynamic>>[];
-    for (final m in history.take(8)) {
+    for (final m in normalized) {
       contents.add({
         'role': m['role'] == 'assistant' ? 'model' : 'user',
         'parts': [
@@ -533,7 +770,10 @@ Keep the formatting clean with short sections.
     final response = await http
         .post(
           url,
-          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'x-goog-api-key': config.apiKey.trim(),
+          },
           body: jsonEncode({
             'systemInstruction': {
               'parts': [

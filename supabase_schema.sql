@@ -27,26 +27,81 @@ CREATE TABLE IF NOT EXISTS public.orders (
     wilaya TEXT NOT NULL,
     address TEXT NOT NULL,
     subtotal NUMERIC NOT NULL,
+    discount NUMERIC NOT NULL DEFAULT 0,
     delivery NUMERIC NOT NULL,
     total NUMERIC NOT NULL,
     items JSONB DEFAULT '[]'::jsonb,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    payment_method TEXT NOT NULL DEFAULT 'cod',
+    payment_status TEXT NOT NULL DEFAULT 'cod',
+    payment_reference TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- 3. Enable Row Level Security (RLS) & Add Public Read / Insert Policies
+-- 3. Enable Row Level Security (RLS)
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 
--- Products: Everyone can read products
+-- Make the migration safe to re-run on an existing project.
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS discount NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Pending';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cod';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'cod';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_reference TEXT NOT NULL DEFAULT '';
+
+-- Products: everyone can read the catalog.
+DROP POLICY IF EXISTS "Public read products" ON public.products;
 CREATE POLICY "Public read products" ON public.products
     FOR SELECT USING (true);
 
--- Orders: Users can read and insert their orders
-CREATE POLICY "Public insert orders" ON public.orders
-    FOR INSERT WITH CHECK (true);
+-- Verified seller/admin accounts may manage the catalogue (add/edit/delete
+-- products). Enforced server-side; the client-side check alone is not enough.
+DROP POLICY IF EXISTS "Admins manage products" ON public.products;
+DROP POLICY IF EXISTS "Sellers manage products" ON public.products;
+CREATE POLICY "Sellers manage products" ON public.products
+    FOR ALL TO authenticated
+    USING (lower(coalesce(auth.jwt() ->> 'email', '')) IN
+           ('admin@glowcare.dz', 'dev@glowcare.dz', 'admin@glowcare.com',
+            'admin1@glowcare.dz', 'admin2@glowcare.dz'))
+    WITH CHECK (lower(coalesce(auth.jwt() ->> 'email', '')) IN
+           ('admin@glowcare.dz', 'dev@glowcare.dz', 'admin@glowcare.com',
+            'admin1@glowcare.dz', 'admin2@glowcare.dz'));
+
+-- Orders: authenticated users only, and only their own rows.
+-- Guest orders remain local-only on the device (see CheckoutScreen).
+DROP POLICY IF EXISTS "Public insert orders" ON public.orders;
+DROP POLICY IF EXISTS "Users read own orders" ON public.orders;
+DROP POLICY IF EXISTS "Users insert own orders" ON public.orders;
+DROP POLICY IF EXISTS "Users update own orders" ON public.orders;
+DROP POLICY IF EXISTS "Users delete own orders" ON public.orders;
+
+CREATE POLICY "Users insert own orders" ON public.orders
+    FOR INSERT TO authenticated
+    WITH CHECK (auth.uid() IS NOT NULL AND auth.uid() = user_id);
 
 CREATE POLICY "Users read own orders" ON public.orders
-    FOR SELECT USING (auth.uid() IS NOT NULL AND user_id = auth.uid());
+    FOR SELECT TO authenticated
+    USING (auth.uid() IS NOT NULL AND user_id = auth.uid());
+
+CREATE POLICY "Users update own orders" ON public.orders
+    FOR UPDATE TO authenticated
+    USING (auth.uid() IS NOT NULL AND user_id = auth.uid())
+    WITH CHECK (auth.uid() IS NOT NULL AND user_id = auth.uid());
+
+CREATE POLICY "Users delete own orders" ON public.orders
+    FOR DELETE TO authenticated
+    USING (auth.uid() IS NOT NULL AND user_id = auth.uid());
+
+-- Administrators may manage every order (seller dashboard).
+DROP POLICY IF EXISTS "Admins manage all orders" ON public.orders;
+CREATE POLICY "Admins manage all orders" ON public.orders
+    FOR ALL TO authenticated
+    USING (lower(coalesce(auth.jwt() ->> 'email', '')) IN
+           ('admin@glowcare.dz', 'dev@glowcare.dz', 'admin@glowcare.com',
+            'admin1@glowcare.dz', 'admin2@glowcare.dz'))
+    WITH CHECK (lower(coalesce(auth.jwt() ->> 'email', '')) IN
+           ('admin@glowcare.dz', 'dev@glowcare.dz', 'admin@glowcare.com',
+            'admin1@glowcare.dz', 'admin2@glowcare.dz'));
 
 -- 4. Sample Seed Data for Products (Optional)
 INSERT INTO public.products (id, name, brand, price, rating, category, image, description, ingredients)

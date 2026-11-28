@@ -10,14 +10,22 @@ import 'payment_method.dart';
 
 class OrderConfirmationScreen extends StatelessWidget {
   final Order order;
-  const OrderConfirmationScreen({super.key, required this.order});
+
+  /// False for guest orders, which are stored locally only.
+  final bool synced;
+
+  const OrderConfirmationScreen({
+    super.key,
+    required this.order,
+    this.synced = true,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colors = AppThemeColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final s = AppStrings.of(context);
-    final earnedPoints = LoyaltyState.pointsForOrder(order.subtotal);
+    final earnedPoints = LoyaltyState.pointsForOrder(order.total);
     final paymentMethod = paymentMethodFromName(order.paymentMethod);
 
     return Scaffold(
@@ -40,6 +48,15 @@ class OrderConfirmationScreen extends StatelessWidget {
               Text(s.tf('Order #{id}', {'id': order.id}),
                   style: GoogleFonts.poppins(
                       fontSize: 13, color: colors.mutedText)),
+              if (!synced) ...[
+                const SizedBox(height: 6),
+                Text(
+                  s.t('Saved on this device only'),
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                      fontSize: 11, color: Colors.orange.shade800),
+                ),
+              ],
               const SizedBox(height: 14),
               Text(
                 s.tf('Thank you {name}!\nWe will deliver to {wilaya} and call you on {phone}.', {

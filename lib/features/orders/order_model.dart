@@ -10,6 +10,7 @@ class Order {
   final String address;
   final List<CartItem> items;
   final double subtotal;
+  final double discount; // member tier discount
   final double delivery;
   final DateTime date;
   final String status; // Pending, Confirmed, Shipped, Delivered, Cancelled
@@ -28,6 +29,7 @@ class Order {
     required this.subtotal,
     required this.delivery,
     required this.date,
+    this.discount = 0,
     this.status = 'Pending',
     this.paymentMethod = 'cod',
     this.paymentStatus = 'cod',
@@ -46,6 +48,7 @@ class Order {
       address: address,
       items: items,
       subtotal: subtotal,
+      discount: discount,
       delivery: delivery,
       date: date,
       status: status ?? this.status,
@@ -55,7 +58,7 @@ class Order {
     );
   }
 
-  double get total => subtotal + delivery;
+  double get total => subtotal - discount + delivery;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -65,6 +68,7 @@ class Order {
     'wilaya': wilaya,
     'address': address,
     'subtotal': subtotal,
+    'discount': discount,
     'delivery': delivery,
     'date': date.toIso8601String(),
     'status': status,
@@ -116,6 +120,7 @@ class Order {
       address: (j['address'] ?? '').toString(),
       items: items,
       subtotal: (j['subtotal'] as num?)?.toDouble() ?? 0.0,
+      discount: (j['discount'] as num?)?.toDouble() ?? 0.0,
       delivery: (j['delivery'] as num?)?.toDouble() ?? 0.0,
       date: j['date'] != null
           ? (DateTime.tryParse(j['date'].toString()) ?? DateTime.now())

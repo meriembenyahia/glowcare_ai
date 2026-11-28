@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/services/supabase_service.dart';
@@ -7,13 +5,39 @@ import '../../core/services/supabase_service.dart';
 enum AuthStatus { guest, loggedIn }
 
 class AuthNotifier extends Notifier<AuthStatus> {
-  static const String _keyIsLoggedIn = 'is_user_logged_in';
-  static const String _keyUserEmail = 'user_email';
-  static const String _keyUserName = 'user_name';
-  static const String _keyAccounts = 'local_accounts';
+  static const String keyIsLoggedIn = 'is_user_logged_in';
+  static const String keyUserEmail = 'user_email';
+  static const String keyUserName = 'user_name';
 
   String _userEmail = '';
   String _userName = '';
+
+  /// Loaded synchronously before `runApp` so the first frame already knows
+  /// whether the user is signed in (and which admin e-mail to trust).
+  static AuthStatus initialStatus = AuthStatus.guest;
+  static String initialEmail = '';
+  static String initialName = '';
+
+  static Future<void> loadInitialSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isLoggedIn = prefs.getBool(keyIsLoggedIn) ?? false;
+      final hasSupabaseSession = SupabaseService.currentUser != null;
+      initialEmail = prefs.getString(keyUserEmail) ?? '';
+      initialName = prefs.getString(keyUserName) ?? '';
+      if (isLoggedIn || hasSupabaseSession) {
+        initialStatus = AuthStatus.loggedIn;
+      } else {
+        initialStatus = AuthStatus.guest;
+        initialEmail = '';
+        initialName = '';
+      }
+    } catch (_) {
+      initialStatus = AuthStatus.guest;
+      initialEmail = '';
+      initialName = '';
+    }
+  }
 
   String get userEmail => _userEmail.isNotEmpty
       ? _userEmail
@@ -30,24 +54,9 @@ class AuthNotifier extends Notifier<AuthStatus> {
 
   @override
   AuthStatus build() {
-    _initSession();
-    if (SupabaseService.currentUser != null) {
-      return AuthStatus.loggedIn;
-    }
-    return AuthStatus.guest;
-  }
-
-  Future<void> _initSession() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final isLoggedIn = prefs.getBool(_keyIsLoggedIn) ?? false;
-      _userEmail = prefs.getString(_keyUserEmail) ?? '';
-      _userName = prefs.getString(_keyUserName) ?? '';
-
-      if (isLoggedIn || SupabaseService.currentUser != null) {
-        state = AuthStatus.loggedIn;
-      }
-    } catch (_) {}
+    _userEmail = initialEmail;
+    _userName = initialName;
+    return initialStatus;
   }
 
   Future<void> _saveSession(
@@ -57,72 +66,42 @@ class AuthNotifier extends Notifier<AuthStatus> {
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_keyIsLoggedIn, loggedIn);
-      if (email.isNotEmpty) {
-        await prefs.setString(_keyUserEmail, email);
-        _userEmail = email;
-      }
-      if (name.isNotEmpty) {
-        await prefs.setString(_keyUserName, name);
-        _userName = name;
-      }
-      if (!loggedIn) {
-        await prefs.remove(_keyUserName);
+      await prefs.setBool(keyIsLoggedIn, loggedIn);
+      if (loggedIn) {
+        if (email.isNotEmpty) {
+          await prefs.setString(keyUserEmail, email);
+          _userEmail = email;
+        }
+        if (name.isNotEmpty) {
+          await prefs.setString(keyUserName, name);
+          _userName = name;
+        }
+      } else {
+        // Never leave a stale identity behind: it could unlock role gating.
+        await prefs.remove(keyUserEmail);
+        await prefs.remove(keyUserName);
+        _userEmail = '';
         _userName = '';
       }
     } catch (_) {}
   }
 
-  Future<Map<String, Map<String, String>>> _loadAccounts() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyAccounts);
-    if (raw == null || raw.isEmpty) return {};
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map) return {};
-    final accounts = <String, Map<String, String>>{};
-    decoded.forEach((key, value) {
-      if (value is Map) {
-        accounts[key.toString()] = {
-          'password': (value['password'] ?? '').toString(),
-          'name': (value['name'] ?? '').toString(),
-        };
-      }
-    });
-    return accounts;
-  }
-
-  Future<void> _saveAccounts(Map<String, Map<String, String>> accounts) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyAccounts, jsonEncode(accounts));
-  }
-
-  void loginAsGuest() {
-    _saveSession(false);
+  Future<void> loginAsGuest() async {
+    await _saveSession(false);
     state = AuthStatus.guest;
   }
 
   Future<String?> signInWithEmail(String email, String password) async {
-    final normalized = email.trim().toLowerCase();
     if (!SupabaseService.isInitialized) {
-      final accounts = await _loadAccounts();
-      final account = accounts[normalized];
-      if (account == null || account['password'] != password) {
-        return 'Incorrect email or password.';
-      }
-      await _saveSession(
-        true,
-        email: normalized,
-        name: account['name'] ?? '',
-      );
-      state = AuthStatus.loggedIn;
-      return null;
+      return 'Sign-in is unavailable while the account server is offline.';
     }
+    final normalized = email.trim().toLowerCase();
     try {
       final res = await SupabaseService.signIn(
         email: normalized,
         password: password,
       );
-      if (res?.user != null) {
+      if (res?.user != null && res?.session != null) {
         final meta = res?.user?.userMetadata?['full_name'];
         await _saveSession(
           true,
@@ -143,50 +122,38 @@ class AuthNotifier extends Notifier<AuthStatus> {
     String password, {
     String name = '',
   }) async {
+    if (!SupabaseService.isInitialized) {
+      return 'Sign-up is unavailable while the account server is offline.';
+    }
     final normalized = email.trim().toLowerCase();
     final displayName = name.trim();
-    if (!SupabaseService.isInitialized) {
-      final accounts = await _loadAccounts();
-      if (accounts.containsKey(normalized)) {
-        return 'This email is already registered. Try logging in.';
-      }
-      accounts[normalized] = {
-        'password': password,
-        'name': displayName,
-      };
-      await _saveAccounts(accounts);
-      await _saveSession(true, email: normalized, name: displayName);
-      state = AuthStatus.loggedIn;
-      return null;
-    }
     try {
       final res = await SupabaseService.signUp(
         email: normalized,
         password: password,
         name: displayName,
       );
-      if (res?.user != null) {
-        await _saveSession(
-          true,
-          email: res?.user?.email ?? normalized,
-          name: displayName,
-        );
-        state = AuthStatus.loggedIn;
-        return null;
+      if (res?.session == null) {
+        return 'Check your inbox to confirm your email, then sign in.';
       }
-      return 'Account creation failed.';
+      await _saveSession(
+        true,
+        email: res?.user?.email ?? normalized,
+        name: displayName,
+      );
+      state = AuthStatus.loggedIn;
+      return null;
     } catch (e) {
       return _friendlyAuthError(e);
     }
   }
 
   Future<String?> sendPasswordReset(String email) async {
-    final normalized = email.trim().toLowerCase();
     if (!SupabaseService.isInitialized) {
       return 'Password reset is available when the account server is connected.';
     }
     try {
-      await SupabaseService.resetPassword(normalized);
+      await SupabaseService.resetPassword(email.trim().toLowerCase());
       return null;
     } catch (e) {
       return _friendlyAuthError(e);
@@ -196,7 +163,6 @@ class AuthNotifier extends Notifier<AuthStatus> {
   Future<void> logOut() async {
     await SupabaseService.signOut();
     await _saveSession(false);
-    _userEmail = '';
     state = AuthStatus.guest;
   }
 

@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/localization/app_strings.dart';
-import '../../core/role/role_provider.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../../core/theme/widgets/app_logo.dart';
 import '../../core/theme/widgets/product_image.dart';
 import '../orders/order_model.dart';
 import '../orders/orders_provider.dart';
 import '../orders/payment_method.dart';
+import 'reviews_provider.dart';
 import '../shop/product.dart';
 import '../shop/product_provider.dart';
 import 'add_product_dialog.dart';
@@ -29,7 +29,7 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -63,7 +63,9 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
     final s = AppStrings.of(context);
 
     // KPI Metrics calculation
-    final totalRevenue = orders.fold<double>(0.0, (sum, o) => sum + o.total);
+    final totalRevenue = orders
+        .where((o) => !o.status.toLowerCase().contains('cancel'))
+        .fold<double>(0.0, (sum, o) => sum + o.total);
     final pendingOrders = orders.where((o) => o.status.toLowerCase() == 'pending').length;
     final productsCount = productsAsync.value?.length ?? 0;
 
@@ -100,19 +102,6 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
             ),
           ],
         ),
-        actions: [
-          TextButton.icon(
-            onPressed: () {
-              ref.read(roleProvider.notifier).setRole(AppRole.customer);
-            },
-            icon: Icon(Icons.swap_horiz, size: 16, color: colors.primary),
-            label: Text(
-              s.t('Customer View'),
-              style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: colors.primary),
-            ),
-          ),
-          const SizedBox(width: 6),
-        ],
         bottom: TabBar(
           controller: _tabController,
           labelColor: colors.primary,
@@ -124,6 +113,7 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
             Tab(icon: const Icon(Icons.receipt_long, size: 20), text: s.t('Orders')),
             Tab(icon: const Icon(Icons.inventory_2, size: 20), text: s.t('Products')),
             Tab(icon: const Icon(Icons.analytics, size: 20), text: s.t('Analytics & Settings')),
+            Tab(icon: const Icon(Icons.reviews_outlined, size: 20), text: s.t('Reviews')),
           ],
         ),
       ),
@@ -135,13 +125,21 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
 
             // Tab Views
             Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildOrdersTab(colors, isDark, orders),
-                  _buildProductsTab(colors, isDark, productsAsync),
-                  _buildSettingsTab(colors, isDark, totalRevenue, orders.length),
-                ],
+              // Defensive bound: on some web window sizes the tab viewport can
+              // hand down unconstrained width, which breaks Row/TextField.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width,
+                ),
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildOrdersTab(colors, isDark, orders),
+                    _buildProductsTab(colors, isDark, productsAsync),
+                    _buildSettingsTab(colors, isDark, totalRevenue, orders.length),
+                    _buildReviewsTab(colors),
+                  ],
+                ),
               ),
             ),
           ],
@@ -278,7 +276,7 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
               : ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: filtered.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, i) {
                     final order = filtered[i];
                     final statusColor = _statusColor(order.status);
@@ -530,6 +528,9 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: isDark ? const Color(0xFF141D1A) : AppColors.white,
+                  // Theme minimumSize is Size.fromHeight (infinite width) and
+                  // would assert inside this unbounded Row.
+                  minimumSize: const Size(0, 44),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
@@ -543,7 +544,20 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
         // Products list
         Expanded(
           child: productsAsync.when(
-            loading: () => Center(child: CircularProgressIndicator(color: colors.primary)),
+            loading: () => Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.hourglass_empty, size: 18),
+                  const SizedBox(width: 8),
+                  Text(s.t('Loading...'), style: TextStyle(color: colors.text)),
+                  TextButton(
+                    onPressed: () => ref.invalidate(productsProvider),
+                    child: Text(s.t('Retry')),
+                  ),
+                ],
+              ),
+            ),
             error: (e, _) => Center(
                 child: Text(s.tf('Error: {error}', {'error': '$e'}),
                     style: TextStyle(color: colors.text))),
@@ -568,7 +582,7 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
               return ListView.separated(
                 padding: const EdgeInsets.all(16),
                 itemCount: list.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, i) {
                   final p = list[i];
                   return Container(
@@ -672,6 +686,344 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
     );
   }
 
+  // ================= 4. REVIEWS TAB =================
+  Widget _buildReviewsTab(AppThemeColors colors) {
+    final s = AppStrings.of(context);
+    final reviews = ref.watch(reviewsProvider);
+    final notifier = ref.read(reviewsProvider.notifier);
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.t('Reviews'),
+                  style: GoogleFonts.playfairDisplay(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: colors.text,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: s.t('Add review'),
+                icon: Icon(Icons.add_comment_outlined, color: colors.primary),
+                onPressed: _showAddReviewDialog,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: reviews.isEmpty
+              ? Center(
+                  child: Text(
+                    s.t('No reviews yet'),
+                    style: GoogleFonts.poppins(
+                      fontSize: 13,
+                      color: colors.mutedText,
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  itemCount: reviews.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final review = reviews[index];
+                    final stars = '★' * review.rating.round();
+                    return Card(
+                      color: colors.cardBackground,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '$stars  ${review.rating.toStringAsFixed(1)}',
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.amber.shade800,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: review.isVisible
+                                        ? Colors.green.withValues(alpha: 0.12)
+                                        : Colors.grey.withValues(alpha: 0.2),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    s.t(review.isVisible ? 'Visible' : 'Hidden'),
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 10,
+                                      color: review.isVisible
+                                          ? Colors.green.shade800
+                                          : colors.mutedText,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              review.productName,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: colors.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${review.author} · ${review.date.toString().substring(0, 10)}',
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                color: colors.mutedText,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              review.text,
+                              style: GoogleFonts.poppins(
+                                fontSize: 12,
+                                color: colors.text,
+                              ),
+                            ),
+                            if (review.sellerReply != null) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: colors.primary.withValues(alpha: 0.07),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '${s.t('Seller reply')}: ${review.sellerReply}',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 11,
+                                    color: colors.text,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 4,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: () => _showReplyDialog(review),
+                                  icon: const Icon(Icons.reply, size: 16),
+                                  label: Text(s.t('Reply')),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      notifier.toggleVisibility(review.id),
+                                  icon: Icon(
+                                    review.isVisible
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                      s.t(review.isVisible ? 'Hide' : 'Show')),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => notifier.delete(review.id),
+                                  icon: const Icon(Icons.delete_outline, size: 16),
+                                  label: Text(s.t('Delete')),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _showReplyDialog(StoreReview review) {
+    final s = AppStrings.of(context);
+    final colors = AppThemeColors.of(context);
+    final controller = TextEditingController(text: review.sellerReply ?? '');
+
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: colors.background,
+        title: Text(s.t('Reply'),
+            style: GoogleFonts.playfairDisplay(
+                fontWeight: FontWeight.w700, color: colors.text)),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          style: TextStyle(color: colors.text),
+          decoration: InputDecoration(
+            hintText: s.t('Your reply'),
+            fillColor: colors.inputFill,
+            filled: true,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(s.t('Cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              ref
+                  .read(reviewsProvider.notifier)
+                  .reply(review.id, controller.text);
+              Navigator.of(context).pop();
+            },
+            child: Text(s.t('Save')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAddReviewDialog() {
+    final s = AppStrings.of(context);
+    final colors = AppThemeColors.of(context);
+    final products = ref.read(productsProvider).value ?? const [];
+    if (products.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(s.t('Add a product first'))),
+      );
+      return;
+    }
+
+    String productId = products.first.id;
+    double rating = 5;
+    final authorController = TextEditingController();
+    final textController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: colors.background,
+          title: Text(s.t('Add review'),
+              style: GoogleFonts.playfairDisplay(
+                  fontWeight: FontWeight.w700, color: colors.text)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: productId,
+                  decoration: InputDecoration(labelText: s.t('Product')),
+                  items: [
+                    for (final product in products)
+                      DropdownMenuItem(
+                        value: product.id,
+                        child: Text(product.name),
+                      ),
+                  ],
+                  onChanged: (value) =>
+                      setDialogState(() => productId = value ?? products.first.id),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: authorController,
+                  style: TextStyle(color: colors.text),
+                  decoration: InputDecoration(
+                    labelText: s.t('Author'),
+                    fillColor: colors.inputFill,
+                    filled: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: textController,
+                  maxLines: 3,
+                  style: TextStyle(color: colors.text),
+                  decoration: InputDecoration(
+                    labelText: s.t('Review'),
+                    fillColor: colors.inputFill,
+                    filled: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(s.t('Rating'),
+                        style: GoogleFonts.poppins(
+                            fontSize: 12, color: colors.mutedText)),
+                    Expanded(
+                      child: Slider(
+                        value: rating,
+                        min: 1,
+                        max: 5,
+                        divisions: 4,
+                        label: rating.toStringAsFixed(0),
+                        onChanged: (value) =>
+                            setDialogState(() => rating = value),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(s.t('Cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final selected = products.firstWhere(
+                  (p) => p.id == productId,
+                  orElse: () => products.first,
+                );
+                ref.read(reviewsProvider.notifier).add(
+                      StoreReview(
+                        id: 'review_${DateTime.now().microsecondsSinceEpoch}',
+                        productId: selected.id,
+                        productName: selected.name,
+                        author: authorController.text.trim().isEmpty
+                            ? s.t('Customer')
+                            : authorController.text.trim(),
+                        rating: rating,
+                        text: textController.text.trim().isEmpty
+                            ? s.t('No comment')
+                            : textController.text.trim(),
+                        date: DateTime.now(),
+                      ),
+                    );
+                Navigator.of(context).pop();
+              },
+              child: Text(s.t('Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ================= 3. SETTINGS & ANALYTICS TAB =================
   Widget _buildSettingsTab(AppThemeColors colors, bool isDark, double totalRevenue, int ordersCount) {
     final s = AppStrings.of(context);
@@ -702,7 +1054,7 @@ class _SellerDashboardScreenState extends ConsumerState<SellerDashboardScreen>
             ListTile(
               leading: Icon(Icons.refresh, color: colors.primary),
               title: Text(s.t('Reset Catalog to Demo Default'), style: GoogleFonts.poppins(fontSize: 13, color: colors.text)),
-              subtitle: Text(s.t('Restore original 16 products catalog'), style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText)),
+              subtitle: Text(s.t('Restore the original demo catalog'), style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText)),
               trailing: ElevatedButton(
                 onPressed: () async {
                   await ref.read(productsProvider.notifier).resetToDefaults();

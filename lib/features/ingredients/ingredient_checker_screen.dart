@@ -12,6 +12,7 @@ import '../ai_advisor/ai_settings_dialog.dart';
 import '../auth/auth_provider.dart';
 import '../auth/member_lock_view.dart';
 import '../cart/cart_provider.dart';
+import 'ingredient_rules.dart';
 import '../shop/product.dart';
 import '../shop/product_details_screen.dart';
 import '../shop/product_provider.dart';
@@ -92,6 +93,103 @@ class _IngredientCheckerScreenState extends ConsumerState<IngredientCheckerScree
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Offline pair checker backed by the local rule engine. Result is appended
+  /// to the chat with a concrete safety score.
+  void _showPairChecker() {
+    final s = AppStrings.of(context);
+    final colors = AppThemeColors.of(context);
+    String first = ingredientList.first;
+    String second = ingredientList[1];
+
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          String result = checkPair(first, second);
+          final score = result.startsWith('⚠️')
+              ? 35
+              : result.startsWith('✅')
+                  ? 90
+                  : 0;
+
+          return AlertDialog(
+            backgroundColor: colors.background,
+            title: Text(s.t('Check Ingredient Pair'),
+                style: GoogleFonts.playfairDisplay(
+                    fontWeight: FontWeight.w700, color: colors.text)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: first,
+                  decoration: InputDecoration(
+                      labelText: s.t('First ingredient'),
+                      fillColor: colors.inputFill,
+                      filled: true),
+                  items: [
+                    for (final name in ingredientList)
+                      DropdownMenuItem(value: name, child: Text(name)),
+                  ],
+                  onChanged: (v) =>
+                      setDialogState(() => first = v ?? ingredientList.first),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: second,
+                  decoration: InputDecoration(
+                      labelText: s.t('Second ingredient'),
+                      fillColor: colors.inputFill,
+                      filled: true),
+                  items: [
+                    for (final name in ingredientList)
+                      DropdownMenuItem(value: name, child: Text(name)),
+                  ],
+                  onChanged: (v) =>
+                      setDialogState(() => second = v ?? ingredientList[1]),
+                ),
+                const SizedBox(height: 14),
+                Text(result,
+                    style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: score == 90 ? Colors.green : Colors.orange)),
+                if (score > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('${s.t('Safety score')}: $score/100',
+                        style: GoogleFonts.poppins(
+                            fontSize: 11, color: colors.mutedText)),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text(s.t('Cancel')),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (!mounted) return;
+                  setState(() {
+                    _messages.add(ChatMessage(
+                      text: '${s.t('Check Ingredient Pair')}: $first + $second\n$result',
+                      isUser: false,
+                      time: DateTime.now(),
+                      safetyScore: score,
+                    ));
+                  });
+                  Navigator.pop(dialogContext);
+                  _scrollToBottom();
+                },
+                child: Text(s.t('Add to chat')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -272,6 +370,12 @@ class _IngredientCheckerScreenState extends ConsumerState<IngredientCheckerScree
         actions: [
           if (!isGuest)
             IconButton(
+              icon: Icon(Icons.science_outlined, color: colors.primary),
+              tooltip: s.t('Check Ingredient Pair'),
+              onPressed: _showPairChecker,
+            ),
+          if (!isGuest)
+            IconButton(
               icon: Icon(Icons.settings_outlined, color: colors.primary),
               tooltip: s.t('AI Advisor Settings'),
               onPressed: () async {
@@ -292,7 +396,7 @@ class _IngredientCheckerScreenState extends ConsumerState<IngredientCheckerScree
                 controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 itemCount: _messages.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 14),
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
                 itemBuilder: (context, i) {
                   final msg = _messages[i];
                   return _buildMessageBubble(msg, colors, isDark, s);

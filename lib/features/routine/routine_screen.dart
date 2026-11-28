@@ -1,6 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/localization/app_strings.dart';
+import '../../core/notifications/app_notification.dart';
+import '../../core/notifications/notification_provider.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../../core/theme/widgets/app_logo.dart';
 
@@ -16,14 +22,14 @@ class RoutineStep {
   });
 }
 
-class RoutineScreen extends StatefulWidget {
+class RoutineScreen extends ConsumerStatefulWidget {
   const RoutineScreen({super.key});
 
   @override
-  State<RoutineScreen> createState() => _RoutineScreenState();
+  ConsumerState<RoutineScreen> createState() => _RoutineScreenState();
 }
 
-class _RoutineScreenState extends State<RoutineScreen> {
+class _RoutineScreenState extends ConsumerState<RoutineScreen> {
   bool _isMorning = true;
 
   final List<RoutineStep> _morningSteps = [
@@ -43,6 +49,86 @@ class _RoutineScreenState extends State<RoutineScreen> {
   ];
 
   List<RoutineStep> get _currentSteps => _isMorning ? _morningSteps : _nightSteps;
+
+  /// One key per day: progress resets automatically the next morning.
+  String get _storageKey {
+    final now = DateTime.now();
+    final date = '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+    return 'routine_$date';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (!mounted) return;
+      if (raw == null || raw.isEmpty) {
+        _checkRoutineReminder();
+        return;
+      }
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      List<RoutineStep> parse(dynamic value) => [
+            for (final item in value is List ? value : const [])
+              if (item is Map)
+                RoutineStep(
+                  id: item['id']?.toString() ?? '',
+                  title: item['title']?.toString() ?? '',
+                  isCompleted: item['done'] == true,
+                ),
+          ];
+      setState(() {
+        _morningSteps
+          ..clear()
+          ..addAll(parse(decoded['morning']));
+        _nightSteps
+          ..clear()
+          ..addAll(parse(decoded['night']));
+      });
+    } catch (_) {}
+    _checkRoutineReminder();
+  }
+
+  /// One in-app reminder per day while today's routine is unfinished.
+  void _checkRoutineReminder() {
+    final allDone = [..._morningSteps, ..._nightSteps]
+        .every((step) => step.isCompleted);
+    if (allDone) return;
+    final date = _storageKey.replaceFirst('routine_', '');
+    ref.read(notificationProvider.notifier).add(
+          AppNotification(
+            id: 'routine_$date',
+            type: AppNotificationType.routineReminder,
+            titleKey: 'Routine reminder',
+            bodyKey: 'You have not completed your skincare routine today.',
+            createdAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<void> _save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      List<Map<String, dynamic>> encode(List<RoutineStep> steps) => [
+            for (final step in steps)
+              {'id': step.id, 'title': step.title, 'done': step.isCompleted},
+          ];
+      await prefs.setString(
+        _storageKey,
+        jsonEncode({
+          'morning': encode(_morningSteps),
+          'night': encode(_nightSteps),
+        }),
+      );
+    } catch (_) {}
+  }
 
   void _showAddStepDialog() {
     final controller = TextEditingController();
@@ -95,6 +181,7 @@ class _RoutineScreenState extends State<RoutineScreen> {
                     isCompleted: false,
                   ));
                 });
+                _save();
               }
               Navigator.of(context).pop();
             },
@@ -297,12 +384,14 @@ class _RoutineScreenState extends State<RoutineScreen> {
                                     setState(() {
                                       steps.removeAt(index);
                                     });
+                                    _save();
                                   },
                                 ),
                                 onChanged: (val) {
                                   setState(() {
                                     step.isCompleted = val ?? false;
                                   });
+                                  _save();
                                 },
                               ),
                             ),

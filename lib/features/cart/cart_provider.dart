@@ -57,31 +57,34 @@ class CartItem {
 class CartNotifier extends Notifier<List<CartItem>> {
   static const _key = 'cart_json';
 
-  @override
-  List<CartItem> build() {
-    _restore();
-    return [];
-  }
+  /// Loaded before `runApp`: an async restore could otherwise overwrite items
+  /// the user added in the first frames.
+  static List<CartItem> initialItems = [];
 
-  Future<void> _restore() async {
+  static Future<void> loadInitialItems() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_key);
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) {
+        initialItems = [];
+        return;
+      }
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
-      // لا نمسح منتجات أضافها المستخدم قبل انتهاء التحميل
-      final saved = [
+      if (decoded is! List) {
+        initialItems = [];
+        return;
+      }
+      initialItems = [
         for (final item in decoded)
           if (item is Map) CartItem.fromJson(Map<String, dynamic>.from(item)),
       ];
-      final currentIds = state.map((item) => item.product.id).toSet();
-      state = [
-        ...state,
-        ...saved.where((item) => !currentIds.contains(item.product.id)),
-      ];
-    } catch (_) {}
+    } catch (_) {
+      initialItems = [];
+    }
   }
+
+  @override
+  List<CartItem> build() => initialItems;
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();

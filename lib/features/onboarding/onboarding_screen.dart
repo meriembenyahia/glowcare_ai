@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/theme/widgets/app_colors.dart';
 import '../../core/theme/widgets/app_logo.dart';
@@ -8,7 +9,12 @@ import '../home/main_shell.dart';
 class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({super.key});
 
-  void _goToHome(BuildContext context) {
+  Future<void> _goToHome(BuildContext context) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('onboarding_complete', true);
+    } catch (_) {}
+    if (!context.mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const MainShell()),
     );
@@ -74,16 +80,7 @@ class OnboardingScreen extends StatelessWidget {
                       color: AppColors.darkText,
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _dot(active: true),
-                      _dot(),
-                      _dot(),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 30),
                   ElevatedButton(
                     onPressed: () => _goToHome(context),
                     child: Row(
@@ -116,18 +113,6 @@ class OnboardingScreen extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _dot({bool active = false}) {
-    return Container(
-      width: active ? 22 : 8,
-      height: 8,
-      margin: const EdgeInsets.symmetric(horizontal: 3),
-      decoration: BoxDecoration(
-        color: active ? AppColors.deepGreen : AppColors.white,
-        borderRadius: BorderRadius.circular(4),
       ),
     );
   }

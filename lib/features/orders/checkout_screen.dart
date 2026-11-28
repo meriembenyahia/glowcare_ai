@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,8 +35,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final _paymentRef = TextEditingController();
   String? _wilaya;
   PaymentMethod _paymentMethod = PaymentMethod.cod;
+  bool _isSubmitting = false;
 
-  static const double _delivery = 500;
+  static const double _standardDelivery = 500;
 
   @override
   void dispose() {
@@ -56,15 +59,24 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     return ok ? null : s.t('Enter a valid number (e.g. 0555123456)');
   }
 
-  void _confirm() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _confirm() async {
+    if (_isSubmitting || !_formKey.currentState!.validate()) return;
+    final s = AppStrings.of(context);
+    setState(() => _isSubmitting = true);
 
     final items = ref.read(cartProvider);
     final subtotal = ref.read(cartProvider.notifier).subtotal;
+    final tier = ref.read(loyaltyProvider).tier;
+    final discount = subtotal * tier.discountRate;
+    final delivery = (tier.hasFreeDelivery || subtotal >= 3000)
+        ? 0.0
+        : _standardDelivery;
     final digits = _cardNumber.text.replaceAll(RegExp(r'\D'), '');
 
     final order = Order(
-      id: DateTime.now().millisecondsSinceEpoch.toString().substring(6),
+      // Full microsecond timestamp + random suffix: never collides as a PK.
+      id: '${DateTime.now().microsecondsSinceEpoch}-'
+          '${Random().nextInt(1 << 30).toRadixString(16)}',
       firstName: _firstName.text.trim(),
       lastName: _lastName.text.trim(),
       phone: _phone.text.trim(),
@@ -72,7 +84,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       address: _address.text.trim(),
       items: items,
       subtotal: subtotal,
-      delivery: _delivery,
+      discount: discount,
+      delivery: delivery,
       date: DateTime.now(),
       paymentMethod: _paymentMethod.name,
       paymentStatus: _paymentMethod.needsVerification ? 'pending' : 'cod',
@@ -83,22 +96,64 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               : '',
     );
 
-    ref.read(ordersProvider.notifier).add(order);
-    ref.read(loyaltyProvider.notifier).addPoints(subtotal, orderId: order.id);
-    ref.read(cartProvider.notifier).clear();
+    try {
+      final result = await ref.read(ordersProvider.notifier).add(order);
+      if (!mounted) return;
+      if (result == OrderSaveResult.failed) {
+        setState(() => _isSubmitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.t('Could not save the order. Please try again.')),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
 
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => OrderConfirmationScreen(order: order),
-      ),
-          (route) => route.isFirst,
-    );
+      await ref
+          .read(loyaltyProvider.notifier)
+          .addPoints(order.total, orderId: order.id);
+      if (!mounted) return;
+      ref.read(cartProvider.notifier).clear();
+
+      if (result == OrderSaveResult.localOnly && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.t('Guest order saved on this device only.')),
+          ),
+        );
+      }
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => OrderConfirmationScreen(
+            order: order,
+            synced: result == OrderSaveResult.synced,
+          ),
+        ),
+        (route) => route.isFirst,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(s.t('Could not save the order. Please try again.')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final items = ref.watch(cartProvider);
     final subtotal = ref.read(cartProvider.notifier).subtotal;
+    final tier = ref.watch(loyaltyProvider).tier;
+    final discount = subtotal * tier.discountRate;
+    final delivery = (tier.hasFreeDelivery || subtotal >= 3000)
+        ? 0.0
+        : _standardDelivery;
     final colors = AppThemeColors.of(context);
     final s = AppStrings.of(context);
 
@@ -229,8 +284,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 ),
               const Divider(),
               _row(context, 'Subtotal', subtotal),
-              _row(context, 'Delivery', _delivery),
-              _row(context, 'Total', subtotal + _delivery, bold: true),
+              if (discount > 0)
+                _row(context, 'Discount', -discount,
+                    valueText: '- ${s.money(discount)}'),
+              _row(
+                context,
+                'Delivery',
+                delivery,
+                valueText: delivery == 0 ? s.t('Free') : null,
+              ),
+              _row(context, 'Total', subtotal - discount + delivery, bold: true),
               const SizedBox(height: 20),
 
               // طريقة الدفع
@@ -247,8 +310,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 _baridimobFields(context, colors, s),
               const SizedBox(height: 20),
               ElevatedButton(
-                onPressed: items.isEmpty ? null : _confirm,
-                child: Text(s.t('Confirm Order')),
+                onPressed: items.isEmpty || _isSubmitting ? null : _confirm,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(s.t('Confirm Order')),
               ),
             ],
           ),
@@ -491,7 +560,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
-  Widget _row(BuildContext context, String label, double value, {bool bold = false}) {
+  Widget _row(
+    BuildContext context,
+    String label,
+    double value, {
+    bool bold = false,
+    String? valueText,
+  }) {
     final colors = AppThemeColors.of(context);
     final s = AppStrings.of(context);
     final style = GoogleFonts.poppins(
@@ -505,7 +580,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(s.t(label), style: style),
-          Text(s.money(value), style: style),
+          Text(valueText ?? s.money(value), style: style),
         ],
       ),
     );

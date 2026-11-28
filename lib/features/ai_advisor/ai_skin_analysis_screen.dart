@@ -324,7 +324,8 @@ class _AiSkinAnalysisScreenState extends ConsumerState<AiSkinAnalysisScreen> {
     }).toList();
 
     scored.sort((a, b) => b.value.compareTo(a.value));
-    return scored.map((e) => e.key).take(4).toList();
+    // Do not present unrelated products as "tailored" recommendations.
+    return scored.where((e) => e.value > 0).map((e) => e.key).take(4).toList();
   }
 
   @override
@@ -465,7 +466,7 @@ class _AiSkinAnalysisScreenState extends ConsumerState<AiSkinAnalysisScreen> {
           Expanded(
             child: ListView.separated(
               itemCount: options.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, i) {
                 final item = options[i];
                 final isSel = selected == item['title'];
@@ -625,6 +626,11 @@ class _AiSkinAnalysisScreenState extends ConsumerState<AiSkinAnalysisScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  s.t('Heuristic demo result. Configure an AI provider for a real personalised report.'),
+                  style: GoogleFonts.poppins(fontSize: 10, color: Colors.orange.shade800),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -903,15 +909,24 @@ class _AiSkinAnalysisScreenState extends ConsumerState<AiSkinAnalysisScreen> {
 
           productsAsync.when(
             loading: () => Center(child: CircularProgressIndicator(color: colors.primary)),
-            error: (_, __) => const SizedBox(),
+            error: (_, _) => const SizedBox(),
             data: (allProducts) {
               final list = _getRecommendedProducts(allProducts, diagnosis.keywords);
+              if (list.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    s.t('No products found'),
+                    style: GoogleFonts.poppins(fontSize: 12, color: colors.mutedText),
+                  ),
+                );
+              }
               return SizedBox(
                 height: 220,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: list.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (context, i) {
                     final p = list[i];
                     return GestureDetector(
@@ -977,7 +992,15 @@ class _AiSkinAnalysisScreenState extends ConsumerState<AiSkinAnalysisScreen> {
             width: double.infinity,
             height: 48,
             child: OutlinedButton(
-              onPressed: () => setState(() => _step = 0),
+              onPressed: () => setState(() {
+                _step = 0;
+                _skinType = null;
+                _concern = null;
+                _environment = null;
+                _gptReport = null;
+                _gptError = null;
+                _isLoadingGpt = false;
+              }),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: colors.primary),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

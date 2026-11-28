@@ -14,6 +14,7 @@ import '../auth/login_screen.dart';
 import '../ingredients/ingredient_checker_screen.dart';
 import '../loyalty/loyalty_card_screen.dart';
 import '../loyalty/loyalty_provider.dart';
+import '../ai_advisor/ai_chat_screen.dart';
 import '../ai_advisor/ai_settings_dialog.dart';
 import '../orders/order_history_screen.dart';
 import '../routine/routine_screen.dart';
@@ -293,7 +294,33 @@ class ProfileScreen extends ConsumerWidget {
                       context,
                       icon: Icons.psychology_outlined,
                       label: strings.t('ChatGPT Setup'),
-                      onTap: () => AiSettingsDialog.show(context),
+                      onTap: () {
+                        if (!isLoggedIn) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(strings.t(
+                                  'Sign in to configure AI features')),
+                            ),
+                          );
+                          return;
+                        }
+                        AiSettingsDialog.show(context);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _shortcutTile(
+                      context,
+                      icon: Icons.chat_bubble_outline,
+                      label: strings.t('AI Chatbot'),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AiChatScreen()),
+                      ),
                     ),
                   ),
                 ],
@@ -351,18 +378,36 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              _settingsTile(
-                context,
-                icon: Icons.location_on_outlined,
-                title: strings.deliveryAddress,
-                subtitle: strings.algeriaCoverage,
+              InkWell(
+                onTap: () => _showInfoDialog(
+                  context,
+                  strings.deliveryAddress,
+                  strings.t(
+                      'Delivery covers all 58 wilayas in Algeria. Enter your exact address at checkout.'),
+                ),
+                borderRadius: BorderRadius.circular(16),
+                child: _settingsTile(
+                  context,
+                  icon: Icons.location_on_outlined,
+                  title: strings.deliveryAddress,
+                  subtitle: strings.algeriaCoverage,
+                ),
               ),
               const SizedBox(height: 10),
-              _settingsTile(
-                context,
-                icon: Icons.shield_outlined,
-                title: strings.t('Privacy & Security'),
-                subtitle: strings.t('Protected by Supabase RLS'),
+              InkWell(
+                onTap: () => _showInfoDialog(
+                  context,
+                  strings.t('Privacy & Security'),
+                  strings.t(
+                      'Orders are protected by Supabase row-level security. AI keys are kept in your device keystore.'),
+                ),
+                borderRadius: BorderRadius.circular(16),
+                child: _settingsTile(
+                  context,
+                  icon: Icons.shield_outlined,
+                  title: strings.t('Privacy & Security'),
+                  subtitle: strings.t('Protected by Supabase RLS'),
+                ),
               ),
               const SizedBox(height: 24),
 
@@ -410,7 +455,7 @@ class ProfileScreen extends ConsumerWidget {
 
   Widget _roleCard(BuildContext context, WidgetRef ref, AppThemeColors colors) {
     final currentRole = ref.watch(roleProvider);
-    final isAdmin = isAdminEmail(ref.read(authProvider.notifier).userEmail);
+    final isAdmin = isVerifiedAdmin(ref.read(authProvider.notifier).userEmail);
     final s = AppStrings.of(context);
 
     return Container(
@@ -584,6 +629,27 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  void _showInfoDialog(BuildContext context, String title, String message) {
+    final colors = AppThemeColors.of(context);
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: colors.background,
+        title: Text(title,
+            style: GoogleFonts.playfairDisplay(
+                fontWeight: FontWeight.w700, color: colors.text)),
+        content: Text(message,
+            style: GoogleFonts.poppins(fontSize: 13, color: colors.text)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(AppStrings.of(context).t('Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _settingsTile(
     BuildContext context, {
     required IconData icon,
@@ -632,7 +698,7 @@ class ProfileScreen extends ConsumerWidget {
               ],
             ),
           ),
-          if (trailing != null) trailing,
+          ?trailing,
         ],
       ),
     );

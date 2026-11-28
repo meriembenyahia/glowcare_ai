@@ -47,13 +47,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   Future<void> _loadSettings() async {
-    var config = await AiService.instance.getConfig();
-    // On the web, OpenAI direct calls are blocked by CORS. Point new users to
-    // Gemini so the "test" button works out of the box.
-    if (kIsWeb && !config.isConfigured && config.provider == AiProvider.openai) {
-      config = await AiService.instance
-          .loadProviderConfig(AiProvider.gemini);
-    }
+    // Show the provider that is actually saved. CORS guidance is displayed in
+    // the dialog instead of silently switching providers without saving.
+    final config = await AiService.instance.getConfig();
     _applyConfig(config);
   }
 

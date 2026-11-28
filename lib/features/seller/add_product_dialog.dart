@@ -139,23 +139,35 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
                   }),
                   const SizedBox(height: 10),
 
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _field(colors, s.t('Brand'), _brandController, s.t('e.g. CeraVe'), (v) {
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final brand = _field(
+                        colors, s.t('Brand'), _brandController, s.t('e.g. CeraVe'), (v) {
                           if (v == null || v.trim().isEmpty) return s.t('Brand is required');
                           return null;
-                        }),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _field(colors, s.t('Price (DA)'), _priceController, s.t('e.g. 2800'), (v) {
+                        },
+                      );
+                      final price = _field(
+                        colors, s.t('Price (DA)'), _priceController, s.t('e.g. 2800'), (v) {
                           if (v == null || v.trim().isEmpty) return s.t('Price required');
                           if (double.tryParse(v) == null) return s.t('Valid number');
                           return null;
-                        }, isNumber: true),
-                      ),
-                    ],
+                        },
+                        isNumber: true,
+                      );
+                      if (constraints.maxWidth < 360) {
+                        return Column(
+                          children: [brand, const SizedBox(height: 10), price],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: brand),
+                          const SizedBox(width: 10),
+                          Expanded(child: price),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
 

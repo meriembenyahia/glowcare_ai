@@ -206,9 +206,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
               Center(
                 child: TextButton(
-                  onPressed: () {
-                    ref.read(authProvider.notifier).loginAsGuest();
-                    Navigator.of(context).pop();
+                  onPressed: () async {
+                    await ref.read(authProvider.notifier).loginAsGuest();
+                    if (context.mounted) Navigator.of(context).pop();
                   },
                   child: Text(
                     s.t('Continue as Guest'),

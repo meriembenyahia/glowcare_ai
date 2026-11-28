@@ -45,21 +45,24 @@ extension AppRoleExtension on AppRole {
 class RoleNotifier extends Notifier<AppRole> {
   static const _key = 'active_app_role';
 
-  @override
-  AppRole build() {
-    _loadRole();
-    return AppRole.customer;
-  }
+  /// Loaded synchronously before `runApp` to avoid a customer-role flash and to
+  /// prevent a late prefs load from overwriting a role the user just selected.
+  static AppRole initialRole = AppRole.customer;
 
-  Future<void> _loadRole() async {
+  static Future<void> loadInitialRole() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final index = prefs.getInt(_key);
       if (index != null && index >= 0 && index < AppRole.values.length) {
-        state = AppRole.values[index];
+        initialRole = AppRole.values[index];
       }
-    } catch (_) {}
+    } catch (_) {
+      initialRole = AppRole.customer;
+    }
   }
+
+  @override
+  AppRole build() => initialRole;
 
   Future<void> setRole(AppRole role) async {
     state = role;

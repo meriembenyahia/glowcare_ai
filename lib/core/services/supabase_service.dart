@@ -1,28 +1,47 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../features/shop/product.dart';
 import '../../features/orders/order_model.dart';
 
 class SupabaseService {
-  // 🔑 غير هاد قيم بـ URL و Anon Key تاع مشروعك فـ Supabase Dashboard
-  static const String supabaseUrl = 'https://ppphfquwtjyacbeewjyc.supabase.co';
-  static const String supabaseAnonKey = 'sb_publishable_u2Jm05Gm3t0Tx04GPOfdSA_h3RSumi-';
+  // Publishable keys are public by design; access control is enforced by RLS.
+  // Override per environment with: --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_PUBLISHABLE_KEY=...
+  static const String supabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://ppphfquwtjyacbeewjyc.supabase.co',
+  );
+  static const String supabasePublishableKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
+    defaultValue: 'sb_publishable_u2Jm05Gm3t0Tx04GPOfdSA_h3RSumi-',
+  );
+
+  /// Kept for compatibility with older call sites.
+  static const String supabaseAnonKey = supabasePublishableKey;
 
   static bool _ready = false;
 
   static Future<void> initialize() async {
-    // نتفادو الكراش يلا مزال مابدلوش المفاتيح أو فشل الاتصال
-    if (supabaseUrl == 'YOUR_SUPABASE_URL' || supabaseAnonKey.isEmpty) {
+    final uri = Uri.tryParse(supabaseUrl);
+    if (supabasePublishableKey.isEmpty ||
+        uri == null ||
+        uri.scheme.isEmpty ||
+        uri.host.isEmpty) {
       return;
     }
     try {
       await Supabase.initialize(
         url: supabaseUrl,
-        anonKey: supabaseAnonKey,
+        publishableKey: supabasePublishableKey,
       );
       _ready = true;
-    } catch (_) {
+    } catch (e) {
       _ready = false;
+      _log('Supabase initialize error: $e');
     }
+  }
+
+  static void _log(String message) {
+    if (kDebugMode) debugPrint(message);
   }
 
   static SupabaseClient get client => Supabase.instance.client;
@@ -95,7 +114,7 @@ class SupabaseService {
         );
       }).toList();
     } catch (e) {
-      print('Supabase getProducts error: $e');
+      _log('Supabase getProducts error: $e');
       return null;
     }
   }
@@ -114,14 +133,51 @@ class SupabaseService {
         'wilaya': order.wilaya,
         'address': order.address,
         'subtotal': order.subtotal,
+        'discount': order.discount,
         'delivery': order.delivery,
         'total': order.total,
         'items': order.toJson()['items'],
+        'status': order.status,
+        'payment_method': order.paymentMethod,
+        'payment_status': order.paymentStatus,
+        'payment_reference': order.paymentReference,
         'created_at': order.date.toIso8601String(),
       });
       return true;
     } catch (e) {
-      print('Supabase saveOrder error: $e');
+      _log('Supabase saveOrder error: $e');
+      return false;
+    }
+  }
+
+  /// Persists seller status changes / deletions. Only authenticated users with
+  /// the RLS policies from `supabase_schema.sql` can update rows.
+  static Future<bool> updateOrderStatus(String id, String status) async {
+    if (!isInitialized || currentUser == null) return false;
+    try {
+      await client
+          .from('orders')
+          .update({'status': status})
+          .eq('id', id)
+          .eq('user_id', currentUser!.id);
+      return true;
+    } catch (e) {
+      _log('Supabase updateOrderStatus error: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> deleteOrder(String id) async {
+    if (!isInitialized || currentUser == null) return false;
+    try {
+      await client
+          .from('orders')
+          .delete()
+          .eq('id', id)
+          .eq('user_id', currentUser!.id);
+      return true;
+    } catch (e) {
+      _log('Supabase deleteOrder error: $e');
       return false;
     }
   }
@@ -148,15 +204,43 @@ class SupabaseService {
           'wilaya': j['wilaya'] ?? '',
           'address': j['address'] ?? '',
           'subtotal': j['subtotal'] ?? 0,
+          'discount': j['discount'] ?? 0,
           'delivery': j['delivery'] ?? 0,
           'date': j['created_at'] ?? DateTime.now().toIso8601String(),
+          'status': j['status'] ?? 'Pending',
+          'paymentMethod': j['payment_method'] ?? 'cod',
+          'paymentStatus': j['payment_status'] ?? 'cod',
+          'paymentReference': j['payment_reference'] ?? '',
           'items': j['items'] is List ? j['items'] : [],
         };
         return Order.fromJson(json);
       }).toList();
     } catch (e) {
-      print('Supabase getOrders error: $e');
+      _log('Supabase getOrders error: $e');
       return null;
+    }
+  }
+
+  // ================= 📦 CATALOG WRITES (seller portal) =================
+  static Future<bool> saveProduct(Product product) async {
+    if (!isInitialized || currentUser == null) return false;
+    try {
+      await client.from('products').upsert(product.toJson());
+      return true;
+    } catch (e) {
+      _log('Supabase saveProduct error: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> deleteProduct(String id) async {
+    if (!isInitialized || currentUser == null) return false;
+    try {
+      await client.from('products').delete().eq('id', id);
+      return true;
+    } catch (e) {
+      _log('Supabase deleteProduct error: $e');
+      return false;
     }
   }
 }

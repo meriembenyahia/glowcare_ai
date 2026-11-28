@@ -65,7 +65,7 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
     final dump = {
       'system': 'GlowCare AI E-Commerce Platform',
       'exportDate': DateTime.now().toIso8601String(),
-      'license': 'GLOWCARE-ENTERPRISE-PRO-2026',
+      'build': 'demo',
       'totalProducts': products.length,
       'totalOrders': orders.length,
       'products': products.map((p) => p.toJson()).toList(),
@@ -201,13 +201,13 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
                             color: Colors.green,
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: Text(s.t('LICENSE ACTIVE'), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
+                          child: Text(s.t('DEMO BUILD'), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
                         ),
                       ],
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      s.t('Ready-to-Sell E-Commerce Mobile Platform (Flutter & Dart)\nTenant: GlowCare Cosmetics SARL · License: GLOWCARE-ENTERPRISE-PRO-2026'),
+                      s.t('E-Commerce demo platform (Flutter & Dart)\nTenant: GlowCare Cosmetics SARL · Demo build'),
                       style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText, height: 1.5),
                     ),
                   ],
@@ -226,7 +226,7 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
                   leading: const Icon(Icons.cloud_done, color: Colors.green),
                   title: Text(s.t('Supabase Cloud Backend'), style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: colors.text)),
                   subtitle: Text(
-                    'URL: https://ppphfquwtjyacbeewjyc.supabase.co\n${s.t('Status')}: ${SupabaseService.isInitialized ? s.t('Initialized & Online') : s.t('Local Standby Mode')}',
+                    'URL: ${SupabaseService.supabaseUrl}\n${s.t('Status')}: ${SupabaseService.isInitialized ? s.t('Initialized & Online') : s.t('Local Standby Mode')}',
                     style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText),
                   ),
                   trailing: ElevatedButton(
@@ -350,7 +350,7 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
                 ListTile(
                   leading: const Icon(Icons.settings_backup_restore, color: Colors.orange),
                   title: Text(s.t('Seed Demo Products Catalog'), style: GoogleFonts.poppins(fontSize: 13, color: colors.text)),
-                  subtitle: Text(s.t('Populate catalog with 16 high-grade beauty products'), style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText)),
+                  subtitle: Text(s.t('Restore the bundled demo beauty catalog'), style: GoogleFonts.poppins(fontSize: 11, color: colors.mutedText)),
                   trailing: OutlinedButton(
                     onPressed: () async {
                       await ref.read(productsProvider.notifier).resetToDefaults();

@@ -25,7 +25,9 @@ class RoleSwitcherDialog extends ConsumerWidget {
     final currentRole = ref.watch(roleProvider);
     final authStatus = ref.watch(authProvider);
     final loggedIn = authStatus == AuthStatus.loggedIn;
-    final isAdmin = isAdminEmail(ref.read(authProvider.notifier).userEmail);
+    final email = ref.read(authProvider.notifier).userEmail;
+    final isAdmin = isVerifiedAdmin(email);
+    final canUseSeller = loggedIn && isSellerEmail(email);
     final s = AppStrings.of(context);
 
     return Dialog(
@@ -94,8 +96,10 @@ class RoleSwitcherDialog extends ConsumerWidget {
               isSelected: currentRole == AppRole.seller,
               colors: colors,
               isDark: isDark,
-              lockedMessage: s.t('Sign in to unlock the seller dashboard'),
-              locked: !loggedIn,
+              lockedMessage: loggedIn
+                  ? s.t('Only store owner accounts can open the seller dashboard')
+                  : s.t('Sign in to unlock the seller dashboard'),
+              locked: !canUseSeller,
             ),
             const SizedBox(height: 10),
 

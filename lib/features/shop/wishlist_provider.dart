@@ -4,20 +4,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 class WishlistNotifier extends Notifier<Set<String>> {
   static const _key = 'wishlist_ids';
 
-  @override
-  Set<String> build() {
-    _restore();
-    return {};
-  }
+  /// Loaded before `runApp` so early favourites cannot be overwritten.
+  static Set<String> initialIds = {};
 
-  Future<void> _restore() async {
+  static Future<void> loadInitialIds() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_key);
-      if (saved == null) return;
-      state = {...state, ...saved};
-    } catch (_) {}
+      initialIds = {...prefs.getStringList(_key) ?? []};
+    } catch (_) {
+      initialIds = {};
+    }
   }
+
+  @override
+  Set<String> build() => initialIds;
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();

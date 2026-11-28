@@ -183,10 +183,15 @@ class ProductRepository {
 
   Future<List<Product>> fetchProducts() async {
     try {
-      final supabaseProducts = await SupabaseService.getProducts();
+      // Never leave the catalog (and the merchant Products page) stuck on a
+      // spinner when Supabase is slow or unreachable: fall back to local data.
+      final supabaseProducts = await SupabaseService.getProducts().timeout(
+        const Duration(seconds: 6),
+      );
       if (supabaseProducts != null && supabaseProducts.isNotEmpty) {
-        final valid = supabaseProducts.where((p) => p.image.startsWith('http')).toList();
-        if (valid.isNotEmpty) return valid;
+        // ProductImage already renders a placeholder for missing/bad URLs;
+        // dropping rows here would hide perfectly valid catalog items.
+        return supabaseProducts;
       }
     } catch (_) {}
 

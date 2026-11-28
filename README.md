@@ -1,17 +1,63 @@
-# glowcare_ai
+# GlowCare AI
 
-A new Flutter project.
+تطبيق تسوّق وعناية بالبشرة مبني بـ Flutter + Riverpod + Supabase، مع مستشار AI، سلة وطلبات، برنامج ولاء، ولوحتَي بائع ومطوّر.
 
-## Getting Started
+## التشغيل
 
-This project is a starting point for a Flutter application.
+```bash
+flutter pub get
+flutter run
+```
 
-A few resources to get you started if this is your first Flutter project:
+الاختبارات والتحليل الثابت:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter analyze
+flutter test
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## إعداد Supabase
+
+1. أنشئ مشروع Supabase، ثم نفّذ `supabase_schema.sql` في SQL Editor (الملف قابل لإعادة التنفيذ).
+2. فعّل RLS؛ السياسات تسمح لل users بقراءة/كتابة طلباتهم فقط، وتقيّد تعديل الكتالوج على حسابات المديرين.
+3. تجاوز القيم الافتراضية لكل بيئة عبر:
+
+```bash
+flutter run --dart-define=SUPABASE_URL=https://<project>.supabase.co \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY=<publishable-key>
+```
+
+> مفتاح publishable عام ولا يُعدّ سراً؛ الحماية الحقيقية في سياسات RLS. لا تضع مفاتيح `service_role` داخل التطبيق أبداً.
+
+## الإشعارات
+
+- مركز إشعارات داخل التطبيق (زر الجرس في شاشة المتجر) يعرض الإشعارات غير المقروءة.
+- عند بحث لا يُعطي نتائج، يظهر زر «أخطرني عند التوفر»؛ عندما يظهر منتج مطابق في الكتالوج يُنشأ إشعار واحد فقط لكل منتج، ويمكن فتحه للانتقال إلى المنتج.
+- تذكير يومي للروتين: إذا لم تُكمل خطوات الروتين المسجّلة في اليوم نفسه، يُنشأ إشعار واحد يوميًا. الإشعارات محفوظة محليًا وتُعرض بلغة التطبيق الحالية.
+
+> هذه إشعارات داخل التطبيق (in-app). الإشعارات الفورية على الجهاز أو إيميلات التنبيه تحتاج Supabase Edge Function + خدمة إرسال، ولم تُضف بعد.
+
+## الذكاء الاصطناعي
+
+- يمكن للمستخدم المسجّل إدخال مفتاحه من شاشة الإعدادات. المفاتيح تُحفظ في Keychain/Keystore عبر `flutter_secure_storage`.
+- المزوّدون المدعومون: OpenAI، Gemini، OpenRouter، Groq، وواجهة مخصّصة متوافقة مع OpenAI.
+- إذا لم يُضبط مفتاح، تعمل ميزات AI الوصفية/التجريبية محلياً.
+- روبوت محادثة جديد للزبون (`AI Chatbot`): يفتح من البانر في الرئيسية، من الملف الشخصي، أو من زر عائم في صفحة المنتجات. يستقبل أسئلة بالدارجة/العربية/الفرنسية/الإنجليزية، يستعمل `AiService` نفسه (مفاتيح محفوظة في keystore)، ويرجع ردوداً محلية ذكية عند غياب المفتاح. الزائر يقدر يستشيره، وإذا بغى يربط مزوّد حي يُطلب منه تسجيل الدخول.
+
+## لوحة التاجر (Merchant Console)
+
+- فتح «لوحة البائع» يعرض واجهة عصرية: شريط جانبي ثابت، شريط علوي للبحث والإشعارات والملف الشخصي، ومساحة عمل منظمة بالكروت.
+- الأقسام: Dashboard، Products، Performances، Enquiries، Meetings، Transactions، Targets، Settings، Help، Log Out.
+- الأرقام والرسوم كلها مشتقة من بيانات التطبيق الحقيقية (الطلبات، الكتالوج، التقييمات، نقاط الولاء). ما فيهش أرقام وهمية؛ إذا ما كاينش بيانات تظهر حالة فارغة واضحة.
+- قسم «Meetings» مكان محجوز فقط لأن التطبيق ما عندوش جدولة اجتماعات بعد.
+- الخريطة تعرض الولايات اللي وردت فعلياً في الطلبات (التطبيق سوق وطني، ماشي عالمي).
+- زر `Export` ينسخ الطلبات والكتالوج بصيغة JSON للحافظة.
+- لوحة البائع القديمة باقية وتفتح من `Settings ← Open classic seller panel`.
+- الحساب المسجّل يقدر يدخل ويخرج من لوحة البائع بحرية عبر مبدّل الأدوار (شعار الصفحة أو الملف الشخصي)؛ رجوعه للوضع `Customer` يرجّعه للواجهة العادية فوراً. الزائر (بدون حساب) ما يقدرش يدخل اللوحة.
+- التصميم متجاوب: على الشاشات الصغيرة الشريط الجانبي يولي قائمة منزلقة.
+
+## ملاحظات
+
+- طلبات الضيف (بدون تسجيل دخول) تُحفظ على الجهاز فقط ولا تُرسل إلى Supabase.
+- لوحة البائع/المطوّر محمية أيضاً على الخادم؛ التحقق في العميل وحده غير كافٍ.
+- إصدار الإنتاج يحتاج توقيعاً خاصاً (راجع `android/app/build.gradle.kts`).

@@ -5,19 +5,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ThemeNotifier extends Notifier<ThemeMode> {
   static const String _keyDarkMode = 'is_dark_mode_enabled';
 
-  @override
-  ThemeMode build() {
-    _initTheme();
-    return ThemeMode.light;
-  }
+  /// Loaded synchronously before `runApp`, so the first frame uses the saved
+  /// theme and an async prefs load can never overwrite a user's later toggle.
+  static ThemeMode initialThemeMode = ThemeMode.light;
 
-  Future<void> _initTheme() async {
+  static Future<void> loadInitialTheme() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final isDark = prefs.getBool(_keyDarkMode) ?? false;
-      state = isDark ? ThemeMode.dark : ThemeMode.light;
-    } catch (_) {}
+      initialThemeMode =
+          (prefs.getBool(_keyDarkMode) ?? false) ? ThemeMode.dark : ThemeMode.light;
+    } catch (_) {
+      initialThemeMode = ThemeMode.light;
+    }
   }
+
+  @override
+  ThemeMode build() => initialThemeMode;
 
   Future<void> toggleTheme() async {
     final isDark = state == ThemeMode.dark;
